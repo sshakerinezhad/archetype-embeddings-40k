@@ -1,279 +1,1077 @@
-# Phase 1 Research: Data Collection Considerations
+# Phase 1: Setup + Reference Data — Implementation Plan
 
-## Research Summary
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-### Question 1: Is 20-50 chunks per legion enough data?
+**Goal:** Create project scaffolding, epub extraction tool, and interactive character selection CLI for the Legion Sort personality-embedding project.
 
-**Short answer: It's on the low end, and may produce noisy/unreliable results.**
+**Architecture:** Two CLI tools — `extract.py` reads epub files and outputs chapter text + auto-parsed dramatis personae, `select_characters.py` lets the user interactively pick characters from extracted books. Both operate on shared JSON reference files. Pure functions are tested with pytest; CLI orchestration is verified manually.
 
-**What the literature says:**
-- UMAP visualization: Minimum ~300 samples total for meaningful visualization ([UMAP docs](https://umap-learn.readthedocs.io/en/latest/clustering.html))
-- Reliable clustering: 500+ samples recommended for consistent results
-- HDBSCAN's `min_cluster_size` parameter defaults to 10, meaning clusters need at least 10 members to not be classified as noise ([BERTopic Best Practices](https://maartengr.github.io/BERTopic/getting_started/best_practices/best_practices.html))
-- Small corpus problems are noted as challenging - "default hyperparameters do not work well for problems with short text and a small corpus" ([BERTopic FAQ](https://maartengr.github.io/BERTopic/faq.html))
+**Tech Stack:** Python 3.11+, ebooklib, BeautifulSoup4, pytest
 
-**Your current plan:**
-- 4 legions × 20-50 chunks = 80-200 total samples
-- This is **below the recommended minimums**
-
-**Recommendation:**
-- **Minimum viable:** 50+ chunks per legion (200+ total) with significant hyperparameter tuning
-- **Recommended:** 100+ chunks per legion (400+ total) for clearer signal
-- **Ideal:** 200+ chunks per legion for robust clustering
-
-**Tradeoff for PoC:** A smaller dataset CAN show whether clustering is possible at all, but noisy results may lead to false negatives (concluding the approach doesn't work when it might with more data). Given this is a validation test, erring toward MORE data is safer.
+**Spec:** `docs/superpowers/specs/2026-06-03-phase1-setup-reference-data.md`
 
 ---
 
-### Question 2: Does the KIND of text matter?
+## File Map
 
-**Short answer: YES - this is critical and potentially more important than sample size.**
-
-**Key insight from personality NLP research:**
-
-> "Text should contain psychologically meaningful information (statements in the first person about attitudes, values, behaviors, or tendencies)" for best results. Otherwise, statistical confidence will be low.
-> — [Sentino Personality API](https://sentino.org/api/)
-
-**What works for personality/values detection:**
-1. **First-person statements** about attitudes, values, behaviors
-2. **Dialogue/quotes** from characters expressing their worldview
-3. **Motivational text** explaining WHY someone acts a certain way
-4. **Affective language** with emotional/philosophical content
-
-**What may cluster by TOPIC instead of personality:**
-1. Factual wiki descriptions ("The Iron Warriors specialize in siege warfare")
-2. Third-person battle reports ("The legion destroyed the fortress")
-3. Technical/tactical information
-4. Pure lore summaries
-
-**This is a problem for your current sources:**
-- Lexicanum/Fandom wikis → Mostly factual, third-person descriptions
-- Reddit r/40klore → Mixed - some is philosophical discussion, some is just lore facts
+```
+CREATE  data/raw/.gitkeep
+CREATE  data/extracted/.gitkeep
+CREATE  data/tagged/.gitkeep
+CREATE  data/embeddings/.gitkeep
+CREATE  results/plots/.gitkeep
+CREATE  results/metrics/.gitkeep
+CREATE  reference/books.json              — empty schema {"books": []}
+CREATE  reference/characters.json         — empty schema {"characters": []}
+CREATE  requirements.txt                  — all project deps
+CREATE  src/extract.py                    — epub parser + dramatis personae extractor
+CREATE  src/select_characters.py          — interactive character selection CLI
+CREATE  tests/test_extract.py             — unit tests for extract.py parsing logic
+CREATE  tests/test_select.py              — unit tests for select_characters.py data logic
+MODIFY  README.md                         — rewrite stub with project overview + usage
+```
 
 ---
 
-## Recommended Data Strategy
+### Task 1: Project Scaffolding
 
-### High-Value Text Types (prioritize these):
-1. **Character quotes from novels** - Direct speech expressing values
-   - "We are the stone upon which the galaxy will break" (Imperial Fist mentality)
-   - "We are not their equals. We are better" (Emperor's Children arrogance)
+**Files:**
+- Create: `data/raw/.gitkeep`, `data/extracted/.gitkeep`, `data/tagged/.gitkeep`, `data/embeddings/.gitkeep`, `results/plots/.gitkeep`, `results/metrics/.gitkeep`, `reference/books.json`, `reference/characters.json`, `requirements.txt`
 
-2. **Internal monologue/narration** - First-person thoughts from legion members
+- [ ] **Step 1: Create directory structure**
 
-3. **Philosophical discussions** - Reddit posts analyzing "why" a legion thinks a certain way
-   - "Why do Iron Warriors resent the Imperial Fists?"
-   - "What drives Salamanders' compassion?"
+Create all data directories with `.gitkeep` files:
+```
+data/raw/.gitkeep
+data/extracted/.gitkeep
+data/tagged/.gitkeep
+data/embeddings/.gitkeep
+results/plots/.gitkeep
+results/metrics/.gitkeep
+```
 
-4. **Roleplay/fan fiction** - Text written "as" a legion member
+Each `.gitkeep` is an empty file.
 
-5. **Values-explicit passages** - Any text describing motivations, beliefs, emotional responses
+- [ ] **Step 2: Write empty JSON schemas**
 
-### Lower-Value Text Types (still useful but dilutes signal):
-1. Battle descriptions
-2. Organizational structure
-3. Equipment/tactics information
-4. Historical timelines
-5. Pure factual lore
+`reference/books.json`:
+```json
+{
+  "books": []
+}
+```
+
+`reference/characters.json`:
+```json
+{
+  "characters": []
+}
+```
+
+- [ ] **Step 3: Write requirements.txt**
+
+```
+ebooklib>=0.18
+beautifulsoup4>=4.12
+lxml>=5.0
+anthropic>=0.40
+openai>=1.50
+numpy>=1.26
+umap-learn>=0.5
+scikit-learn>=1.4
+matplotlib>=3.8
+pytest>=8.0
+```
+
+- [ ] **Step 4: Install dependencies**
+
+Run: `pip install -r requirements.txt`
+Expected: all packages install successfully
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add data/ results/ reference/ requirements.txt
+git commit -m "scaffold project structure and dependencies"
+```
 
 ---
 
-## Revised Recommendations for Phase 1
+### Task 2: Text Extraction Utilities (TDD)
 
-### Data Quantity:
-- **Target:** 100+ chunks per legion (400+ total minimum)
-- **Stretch goal:** 200+ per legion if sources allow
+**Files:**
+- Create: `src/extract.py`
+- Create: `tests/test_extract.py`
 
-### Data Quality - Curation Strategy:
-For each chunk, ask: "Does this text reveal HOW this legion thinks/feels, or just WHAT they do?"
+- [ ] **Step 1: Write failing tests for utility functions**
 
-**Include:**
-- Quotes expressing philosophy or values
-- Passages with emotional/motivational content
-- Text explaining the "why" behind actions
-- First-person or character-perspective content
-
-**Exclude or minimize:**
-- Pure tactical/technical descriptions
-- Factual timelines without philosophical context
-- Equipment lists or organizational charts
-
-### Source Priority (revised):
-1. **Novel excerpts** (highest value) - Direct character voices
-2. **Reddit analysis posts** (high value) - But filter for philosophical content, not just lore facts
-3. **Wiki "personality/culture" sections** (medium value) - Better than battle history
-4. **Wiki general articles** (lower value) - Use sparingly, mainly for character quotes embedded in articles
-
----
-
-## Automation Strategy for Content Filtering
-
-**Goal:** Automatically identify "values-rich" vs "topic-only" text without manual curation.
-
-### Approach 1: Linguistic Marker Filtering (Fast, Free)
-
-Research shows subjectivity can be detected via linguistic markers ([Sentiment Analysis Handbook](https://www.cs.uic.edu/~liub/FBS/NLP-handbook-sentiment-analysis.pdf)):
-
-**High-signal markers for values/personality content:**
-- First-person pronouns: `I, we, my, our, us`
-- Opinion/values adjectives: `honorable, bitter, proud, weak, glorious, despise`
-- Modal verbs/hedges: `believe, think, must, should, deserve`
-- Emotional intensifiers: `always, never, truly, absolutely`
-- Philosophical language: `because, therefore, meaning, purpose, duty`
-
-**Implementation:**
+`tests/test_extract.py`:
 ```python
-# Simple scoring function
-def values_score(text):
-    first_person = count_matches(text, ['I ', ' we ', ' my ', ' our '])
-    opinion_words = count_matches(text, ['believe', 'honor', 'hate', 'proud', ...])
-    return first_person * 2 + opinion_words
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
+
+from extract import html_to_text, sanitize_title
+
+
+class TestHtmlToText:
+    def test_strips_tags(self):
+        assert html_to_text("<p>Hello <b>world</b></p>") == "Hello world"
+
+    def test_preserves_line_breaks(self):
+        result = html_to_text("<p>Line one</p><p>Line two</p>")
+        assert "Line one" in result
+        assert "Line two" in result
+
+    def test_collapses_whitespace(self):
+        result = html_to_text("<p>Too   many    spaces</p>")
+        assert "  " not in result
+
+    def test_empty_html(self):
+        assert html_to_text("") == ""
+
+
+class TestSanitizeTitle:
+    def test_basic_title(self):
+        assert sanitize_title("Angel Exterminatus") == "angel_exterminatus"
+
+    def test_strips_punctuation(self):
+        assert sanitize_title("Perturabo: The Hammer of Olympia") == "perturabo_the_hammer_of_olympia"
+
+    def test_collapses_spaces(self):
+        assert sanitize_title("The   Solar   War") == "the_solar_war"
+
+    def test_strips_leading_trailing(self):
+        assert sanitize_title("  Fulgrim  ") == "fulgrim"
 ```
 
-**Filter:** Keep chunks above a threshold score.
+- [ ] **Step 2: Run tests to verify they fail**
 
-### Approach 2: Novel Extraction (Requires Speaker Attribution)
+Run: `python -m pytest tests/test_extract.py -v`
+Expected: FAIL — `ModuleNotFoundError: No module named 'extract'`
 
-**Complication:** HH novels contain multiple legions and both loyalist/traitor content in the same book. Can't just extract all dialogue blindly.
+- [ ] **Step 3: Implement utility functions**
 
-**Solution: Two-pronged extraction**
+`src/extract.py` (initial version — just utilities):
+```python
+import re
+from bs4 import BeautifulSoup
 
-**A) POV Chapter Extraction (Simpler)**
-- Identify chapters with clear single-character perspective
-- Attribute all narration/internal monologue to that character
-- Character → Legion mapping gives us the label
 
-**B) Dialogue Extraction with LLM Speaker ID**
-- Extract dialogue blocks (conversations between characters)
-- Use cheap LLM to identify speaker per line:
+def html_to_text(html: str) -> str:
+    if not html:
+        return ""
+    soup = BeautifulSoup(html, "lxml")
+    text = soup.get_text(separator="\n")
+    text = re.sub(r"[^\S\n]+", " ", text)
+    text = re.sub(r"\n\s*\n+", "\n\n", text)
+    return text.strip()
 
-```
-Given this dialogue excerpt, identify who speaks each line:
 
-[Text with "said Fulgrim", "the Primarch replied", etc.]
-
-Output:
-1. "We are perfection incarnate" - Fulgrim (Emperor's Children)
-2. "Strength is earned through labor" - Ferrus Manus (Iron Hands)
-```
-
-**Era Filtering:**
-- Focus on Great Crusade-era content (pre-corruption values)
-- Tag timeline: great_crusade / heresy / post_heresy
-- For PoC: Use only great_crusade content to get cleaner signal
-
-**Character → Legion Reference:**
-- Need a mapping table: Character name → Legion → Alignment (loyalist/traitor)
-- Example: Saul Tarvitz → Emperor's Children → Loyalist
-- Example: Fulgrim (pre-Isstvan) → Emperor's Children → Great Crusade
-
-### Approach 3: LLM Classification (Most Accurate, Costs Money)
-
-Use a cheap LLM (Claude Haiku or GPT-3.5-turbo) to classify chunks:
-
-```
-Classify this text as either:
-A) VALUES - reveals personality, beliefs, motivations, emotions, philosophy
-B) FACTUAL - describes events, tactics, history, equipment without personality insight
-
-Text: "{chunk}"
-
-Answer (A or B):
+def sanitize_title(title: str) -> str:
+    title = title.lower().strip()
+    title = re.sub(r"[^\w\s]", "", title)
+    title = re.sub(r"\s+", "_", title)
+    return title
 ```
 
-**Cost estimate:** ~$0.001-0.002 per chunk with Haiku
-For 1000 chunks: ~$1-2 total
+- [ ] **Step 4: Run tests to verify they pass**
 
-### Recommended Hybrid Pipeline
+Run: `python -m pytest tests/test_extract.py -v`
+Expected: all 8 tests PASS
 
-1. **Novels:** Extract quoted dialogue directly (Approach 2)
-2. **Wiki/Reddit:** Score with linguistic markers (Approach 1), keep top 60-70%
-3. **Optional validation:** Sample 50 chunks, verify with LLM classification (Approach 3)
+- [ ] **Step 5: Commit**
 
-This minimizes cost while maximizing quality signal.
+```bash
+git add src/extract.py tests/test_extract.py
+git commit -m "add text extraction utilities with tests"
+```
 
 ---
 
-## Resolved Questions
+### Task 3: Dramatis Personae Parser (TDD)
 
-1. ✅ **Novel access:** User has novels - will be primary source
-2. ✅ **Curation approach:** Automate with hybrid pipeline above
-3. **Chunk labeling:** Recommend YES - tag chunks with source type (novel_quote, novel_narration, wiki, reddit) for post-hoc analysis
+**Files:**
+- Modify: `src/extract.py`
+- Modify: `tests/test_extract.py`
+
+- [ ] **Step 1: Write failing tests for DP parsing**
+
+Append to `tests/test_extract.py`:
+```python
+from extract import parse_character_line, is_faction_heading, parse_dramatis_personae
+
+
+class TestParseCharacterLine:
+    def test_space_separated(self):
+        name, desc = parse_character_line("Perturabo         Primarch of the IV Legion")
+        assert name == "Perturabo"
+        assert desc == "Primarch of the IV Legion"
+
+    def test_comma_separated(self):
+        name, desc = parse_character_line("Perturabo, Primarch of the IV Legion")
+        assert name == "Perturabo"
+        assert desc == "Primarch of the IV Legion"
+
+    def test_dash_separated(self):
+        name, desc = parse_character_line("Perturabo – Primarch of the IV Legion")
+        assert name == "Perturabo"
+        assert desc == "Primarch of the IV Legion"
+
+    def test_multi_word_name(self):
+        name, desc = parse_character_line("Saul Tarvitz      Captain of the Emperor's Children")
+        assert name == "Saul Tarvitz"
+        assert desc == "Captain of the Emperor's Children"
+
+    def test_unparseable_returns_none(self):
+        assert parse_character_line("") is None
+        assert parse_character_line("   ") is None
+
+
+class TestIsFactionHeading:
+    def test_recognizes_faction(self):
+        assert is_faction_heading("The Iron Warriors") is True
+        assert is_faction_heading("IMPERIAL PERSONAE") is True
+        assert is_faction_heading("The Emperor's Children") is True
+
+    def test_rejects_character_line(self):
+        assert is_faction_heading("Perturabo         Primarch of the IV Legion") is False
+
+    def test_rejects_empty(self):
+        assert is_faction_heading("") is False
+
+
+class TestParseDramatisPersonae:
+    def test_basic_parsing(self):
+        text = """The Iron Warriors
+Perturabo         Primarch of the IV Legion
+Forrix            Triarch and First Captain
+
+The Emperor's Children
+Fulgrim           Primarch of the III Legion
+Lucius            Lord Commander, the Eternal"""
+
+        result = parse_dramatis_personae(text)
+        assert "The Iron Warriors" in result
+        assert "The Emperor's Children" in result
+        assert len(result["The Iron Warriors"]) == 2
+        assert result["The Iron Warriors"][0]["name"] == "Perturabo"
+        assert result["The Emperor's Children"][1]["name"] == "Lucius"
+
+    def test_characters_before_any_faction(self):
+        text = """Malcador         Regent of Terra
+The Imperial Fists
+Rogal Dorn       Primarch of the VII Legion"""
+
+        result = parse_dramatis_personae(text)
+        assert "Ungrouped" in result
+        assert result["Ungrouped"][0]["name"] == "Malcador"
+
+    def test_empty_text(self):
+        assert parse_dramatis_personae("") == {}
+
+    def test_unparseable_lines_skipped(self):
+        text = """The Iron Warriors
+Perturabo         Primarch of the IV Legion
+somejunkline
+Forrix            Triarch"""
+
+        result = parse_dramatis_personae(text)
+        assert len(result["The Iron Warriors"]) == 2
+```
+
+- [ ] **Step 2: Run tests to verify they fail**
+
+Run: `python -m pytest tests/test_extract.py -v -k "Dramatis or CharacterLine or FactionHeading"`
+Expected: FAIL — `ImportError: cannot import name 'parse_character_line'`
+
+- [ ] **Step 3: Implement DP parsing functions**
+
+Append to `src/extract.py`:
+```python
+def parse_character_line(line: str) -> tuple[str, str] | None:
+    line = line.strip()
+    if not line:
+        return None
+
+    patterns = [
+        r"^(.+?)\s{2,}(.+)$",
+        r"^(.+?)\s*[–—-]\s*(.+)$",
+        r"^(.+?),\s+(.+)$",
+    ]
+    for pattern in patterns:
+        m = re.match(pattern, line)
+        if m:
+            name, desc = m.group(1).strip(), m.group(2).strip()
+            if name and desc and len(name) < 60:
+                return name, desc
+    return None
+
+
+def is_faction_heading(line: str) -> bool:
+    line = line.strip()
+    if not line or len(line) > 80:
+        return False
+    if parse_character_line(line) is not None:
+        return False
+    if len(line.split()) > 8:
+        return False
+    return True
+
+
+def parse_dramatis_personae(text: str) -> dict[str, list[dict]]:
+    if not text.strip():
+        return {}
+
+    result = {}
+    current_faction = None
+
+    for line in text.split("\n"):
+        line = line.strip()
+        if not line:
+            continue
+
+        if is_faction_heading(line):
+            current_faction = line
+            if current_faction not in result:
+                result[current_faction] = []
+            continue
+
+        parsed = parse_character_line(line)
+        if parsed:
+            name, desc = parsed
+            faction_key = current_faction or "Ungrouped"
+            if faction_key not in result:
+                result[faction_key] = []
+            result[faction_key].append({"name": name, "description": desc})
+
+    return result
+```
+
+- [ ] **Step 4: Run tests to verify they pass**
+
+Run: `python -m pytest tests/test_extract.py -v`
+Expected: all tests PASS
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add src/extract.py tests/test_extract.py
+git commit -m "add dramatis personae parser with tests"
+```
 
 ---
 
-## Updated Recommendations Summary
+### Task 4: Chapter Extraction + DP Detection from Epub
 
-| Factor | Original Plan | Revised |
-|--------|---------------|---------|
-| **Samples per legion** | 20-50 | 100+ minimum, 200+ ideal |
-| **Total samples** | 80-200 | 400+ minimum |
-| **Primary source** | Wikis + Reddit | Novels (character quotes/dialogue) |
-| **Curation** | Manual | Automated via linguistic markers + LLM speaker ID |
-| **Metadata** | Basic | legion, character, era, chunk_type, source_book |
-| **Era scope** | Not specified | Great Crusade (pre-corruption) for PoC |
-| **Speaker attribution** | Not addressed | POV chapters + LLM-assisted dialogue parsing |
+**Files:**
+- Modify: `src/extract.py`
+- Modify: `tests/test_extract.py`
+
+- [ ] **Step 1: Write failing tests for DP detection and chapter extraction**
+
+Append to `tests/test_extract.py`:
+```python
+from extract import find_dramatis_personae_text, extract_chapters
+
+
+class TestFindDramatisPersonaeText:
+    def test_finds_dp_section(self):
+        items = [
+            ("title", "Some Book Title"),
+            ("dp", "DRAMATIS PERSONAE\n\nThe Iron Warriors\nPerturabo   Primarch"),
+            ("ch1", "Chapter One\n\nThe fortress loomed..."),
+        ]
+        dp_text, dp_idx = find_dramatis_personae_text(items)
+        assert "Perturabo" in dp_text
+        assert dp_idx == 1
+
+    def test_case_insensitive(self):
+        items = [("dp", "Dramatis Personae\n\nFulgrim   Primarch")]
+        dp_text, dp_idx = find_dramatis_personae_text(items)
+        assert "Fulgrim" in dp_text
+
+    def test_no_dp_returns_none(self):
+        items = [("ch1", "Chapter One\n\nText here")]
+        dp_text, dp_idx = find_dramatis_personae_text(items)
+        assert dp_text is None
+        assert dp_idx is None
+
+
+class TestExtractChapters:
+    def test_extracts_substantial_items(self):
+        items = [
+            ("title", "Short"),
+            ("dp", "DRAMATIS PERSONAE\nStuff"),
+            ("ch1", "A" * 600),
+            ("ch2", "B" * 600),
+        ]
+        chapters = extract_chapters(items, dp_item_idx=1)
+        assert len(chapters) == 2
+        assert "A" * 100 in chapters[0]
+
+    def test_skips_small_items(self):
+        items = [
+            ("dp", "DRAMATIS PERSONAE\nStuff"),
+            ("small", "tiny"),
+            ("ch1", "C" * 600),
+        ]
+        chapters = extract_chapters(items, dp_item_idx=0)
+        assert len(chapters) == 1
+
+    def test_no_dp_index_uses_all(self):
+        items = [("ch1", "D" * 600), ("ch2", "E" * 600)]
+        chapters = extract_chapters(items, dp_item_idx=None)
+        assert len(chapters) == 2
+```
+
+- [ ] **Step 2: Run tests to verify they fail**
+
+Run: `python -m pytest tests/test_extract.py -v -k "FindDramatis or ExtractChapters"`
+Expected: FAIL — `ImportError`
+
+- [ ] **Step 3: Implement detection and chapter extraction**
+
+Append to `src/extract.py`:
+```python
+def find_dramatis_personae_text(
+    text_items: list[tuple[str, str]],
+) -> tuple[str | None, int | None]:
+    for idx, (item_id, text) in enumerate(text_items[:5]):
+        if re.search(r"dramatis\s+personae", text, re.IGNORECASE):
+            dp_match = re.split(r"(?i)dramatis\s+personae", text, maxsplit=1)
+            dp_text = dp_match[1] if len(dp_match) > 1 else text
+            dp_text = re.split(
+                r"(?im)^(chapter|part|prologue)\s+[IVXLC\d]", dp_text
+            )[0]
+            return dp_text.strip(), idx
+    return None, None
+
+
+MIN_CHAPTER_LENGTH = 500
+
+
+def extract_chapters(
+    text_items: list[tuple[str, str]], dp_item_idx: int | None
+) -> list[str]:
+    start_idx = (dp_item_idx + 1) if dp_item_idx is not None else 0
+    chapters = []
+    for item_id, text in text_items[start_idx:]:
+        if len(text.strip()) >= MIN_CHAPTER_LENGTH:
+            chapters.append(text.strip())
+    return chapters
+```
+
+- [ ] **Step 4: Run tests to verify they pass**
+
+Run: `python -m pytest tests/test_extract.py -v`
+Expected: all tests PASS
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add src/extract.py tests/test_extract.py
+git commit -m "add chapter extraction and DP detection logic"
+```
 
 ---
 
-## Next Steps for Phase 1 Implementation
+### Task 5: extract.py CLI + Epub Orchestration
 
-1. **Research best novels per legion** (TODO - not yet done)
-   - User has access to ALL Horus Heresy novels + others
-   - Need to identify which books feature most character dialogue/perspective for each legion
-   - Iron Warriors, Imperial Fists, Emperor's Children, Salamanders
-   - Prioritize books with clear POV chapters and Great Crusade-era content
+**Files:**
+- Modify: `src/extract.py`
 
-2. **Build character reference mapping** (NEW)
-   - Create database: Character → Legion → Alignment → Era
-   - Start with major named characters from target legions
-   - Examples:
-     - Perturabo → Iron Warriors → Traitor → Great Crusade/Heresy
-     - Rogal Dorn → Imperial Fists → Loyalist → Great Crusade/Heresy
-     - Fulgrim → Emperor's Children → Traitor → Great Crusade/Heresy
-     - Vulkan → Salamanders → Loyalist → Great Crusade/Heresy
-     - Saul Tarvitz → Emperor's Children → Loyalist → Great Crusade
-   - This enables filtering by era and proper attribution
+- [ ] **Step 1: Add epub processing and CLI**
 
-3. **Set up novel extraction pipeline**
-   - **POV chapters:** Identify and extract narration/monologue, attribute to POV character
-   - **Dialogue:** Extract conversations, use LLM to identify speaker per line
-   - **Era filter:** Tag content as great_crusade / heresy / post_heresy
-   - Tag each chunk with: legion, character, source_book, chunk_type, era
+Append to `src/extract.py`:
+```python
+import json
+import argparse
+import logging
+from pathlib import Path
 
-4. **Set up wiki/Reddit pipeline**
-   - Focus on "personality" and "culture" wiki sections
-   - Filter Reddit posts through linguistic marker scoring
-   - Tag each chunk with: legion, source_url, chunk_type, values_score
+import ebooklib
+from ebooklib import epub
 
-5. **Build chunk storage**
-   - JSON or SQLite with metadata fields
-   - Track: text, legion, character, source_type, source_book, chunk_type, era, values_score
-   - Enable filtering by: legion, era (great_crusade only for PoC), chunk_type
+logging.basicConfig(level=logging.INFO, format="%(message)s")
+log = logging.getLogger(__name__)
 
-6. **Validation checkpoint**
-   - After collecting ~50 chunks per legion, do a quick visual sanity check
-   - Ensure mix of high-quality content, not all factual descriptions
+REPO_ROOT = Path(__file__).parent.parent
+DATA_RAW = REPO_ROOT / "data" / "raw"
+DATA_EXTRACTED = REPO_ROOT / "data" / "extracted"
+BOOKS_JSON = REPO_ROOT / "reference" / "books.json"
+
+
+def read_epub_items(filepath: Path) -> list[tuple[str, str]]:
+    book = epub.read_epub(str(filepath), options={"ignore_ncx": True})
+    items = []
+    for item in book.get_items_of_type(ebooklib.ITEM_DOCUMENT):
+        raw_html = item.get_content().decode("utf-8", errors="replace")
+        text = html_to_text(raw_html)
+        if text:
+            items.append((item.get_name(), text))
+    return items
+
+
+def load_books_json() -> dict:
+    if BOOKS_JSON.exists():
+        return json.loads(BOOKS_JSON.read_text(encoding="utf-8"))
+    return {"books": []}
+
+
+def save_books_json(data: dict) -> None:
+    BOOKS_JSON.write_text(
+        json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+
+
+def book_already_processed(books_data: dict, filename: str) -> bool:
+    return any(b["file"] == filename for b in books_data["books"])
+
+
+def process_epub(filepath: Path, force: bool = False) -> None:
+    filename = filepath.name
+    books_data = load_books_json()
+
+    if not force and book_already_processed(books_data, filename):
+        log.info(f"Skipping {filename} (already processed, use --force to re-extract)")
+        return
+
+    log.info(f"Processing: {filename}")
+    text_items = read_epub_items(filepath)
+    log.info(f"  Found {len(text_items)} spine items")
+
+    dp_text, dp_idx = find_dramatis_personae_text(text_items)
+    dramatis = {}
+    if dp_text:
+        dramatis = parse_dramatis_personae(dp_text)
+        char_count = sum(len(v) for v in dramatis.values())
+        log.info(f"  Dramatis personae: {char_count} characters in {len(dramatis)} factions")
+    else:
+        log.warning(f"  No dramatis personae found")
+
+    chapters = extract_chapters(text_items, dp_idx)
+    log.info(f"  Chapters extracted: {len(chapters)}")
+
+    title = filepath.stem
+    book_dir = DATA_EXTRACTED / sanitize_title(title)
+    book_dir.mkdir(parents=True, exist_ok=True)
+
+    for i, chapter_text in enumerate(chapters):
+        chapter_path = book_dir / f"chapter_{i + 1:02d}.txt"
+        chapter_path.write_text(chapter_text, encoding="utf-8")
+
+    books_data["books"] = [
+        b for b in books_data["books"] if b["file"] != filename
+    ]
+    books_data["books"].append({
+        "title": title,
+        "file": filename,
+        "dramatis_personae": dramatis,
+        "chapters_extracted": len(chapters),
+    })
+    save_books_json(books_data)
+    log.info(f"  Saved to {book_dir}")
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Extract chapters and dramatis personae from epub/txt files."
+    )
+    parser.add_argument(
+        "files", nargs="*", help="Specific files to process (default: all in data/raw/)"
+    )
+    parser.add_argument(
+        "--force", action="store_true", help="Re-extract even if already processed"
+    )
+    args = parser.parse_args()
+
+    if args.files:
+        paths = [Path(f) for f in args.files]
+    else:
+        paths = sorted(DATA_RAW.glob("*.epub")) + sorted(DATA_RAW.glob("*.txt"))
+
+    if not paths:
+        log.info("No epub/txt files found. Drop files in data/raw/ and run again.")
+        return
+
+    for filepath in paths:
+        if not filepath.exists():
+            log.error(f"File not found: {filepath}")
+            continue
+        process_epub(filepath, force=args.force)
+
+    log.info("Done.")
+
+
+if __name__ == "__main__":
+    main()
+```
+
+- [ ] **Step 2: Move imports to top of file**
+
+Reorganize `src/extract.py` so all imports are at the top:
+```python
+import re
+import json
+import argparse
+import logging
+from pathlib import Path
+
+import ebooklib
+from ebooklib import epub
+from bs4 import BeautifulSoup
+```
+
+Remove duplicate `import re` and `from bs4 import BeautifulSoup` from earlier in the file.
+
+- [ ] **Step 3: Verify CLI runs**
+
+Run: `python src/extract.py --help`
+Expected: prints help text with `files`, `--force` arguments, no errors.
+
+Run: `python src/extract.py`
+Expected: prints "No epub/txt files found. Drop files in data/raw/ and run again."
+
+- [ ] **Step 4: Run full test suite**
+
+Run: `python -m pytest tests/test_extract.py -v`
+Expected: all tests PASS
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add src/extract.py
+git commit -m "add extract.py CLI with epub processing pipeline"
+```
 
 ---
 
-## Risk Mitigation
+### Task 6: Character Selection Data Logic (TDD)
 
-**Risk:** Even with filtering, embeddings still cluster by topic.
-**Mitigation:** The hybrid source approach (novels + filtered wiki/Reddit) gives us multiple content types. If topic dominates, we can isolate novel quotes only and re-test.
+**Files:**
+- Create: `src/select_characters.py`
+- Create: `tests/test_select.py`
 
-**Risk:** Not enough novel content for all 4 legions.
-**Mitigation:** Some legions have more novels than others. Prioritize legions with strong novel coverage. If one legion is data-poor, consider swapping it.
+- [ ] **Step 1: Write failing tests**
+
+`tests/test_select.py`:
+```python
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
+
+from select_characters import detect_legion, find_character, ERA_SHORTCUTS, LEGIONS
+
+
+class TestDetectLegion:
+    def test_exact_match(self):
+        assert detect_legion("Iron Warriors") == "Iron Warriors"
+
+    def test_with_the_prefix(self):
+        assert detect_legion("The Iron Warriors") == "Iron Warriors"
+
+    def test_case_insensitive(self):
+        assert detect_legion("the emperor's children") == "Emperor's Children"
+
+    def test_partial_match(self):
+        assert detect_legion("Iron Warriors Legion") == "Iron Warriors"
+
+    def test_no_match(self):
+        assert detect_legion("Imperial Personae") is None
+        assert detect_legion("Remembrancers") is None
+
+
+class TestFindCharacter:
+    def test_finds_by_name(self):
+        chars = [
+            {"name": "Perturabo", "legion": "Iron Warriors"},
+            {"name": "Fulgrim", "legion": "Emperor's Children"},
+        ]
+        result = find_character(chars, "Perturabo")
+        assert result is not None
+        assert result["legion"] == "Iron Warriors"
+
+    def test_case_insensitive(self):
+        chars = [{"name": "Perturabo", "legion": "Iron Warriors"}]
+        assert find_character(chars, "perturabo") is not None
+
+    def test_not_found(self):
+        chars = [{"name": "Perturabo", "legion": "Iron Warriors"}]
+        assert find_character(chars, "Fulgrim") is None
+
+    def test_empty_list(self):
+        assert find_character([], "Perturabo") is None
+
+
+class TestConstants:
+    def test_four_legions(self):
+        assert len(LEGIONS) == 4
+        assert "Iron Warriors" in LEGIONS
+        assert "Imperial Fists" in LEGIONS
+        assert "Emperor's Children" in LEGIONS
+        assert "Salamanders" in LEGIONS
+
+    def test_era_shortcuts(self):
+        assert ERA_SHORTCUTS["gc"] == "great_crusade"
+        assert ERA_SHORTCUTS["is"] == "isstvan"
+        assert ERA_SHORTCUTS["mh"] == "mid_heresy"
+        assert ERA_SHORTCUTS["lh"] == "late_heresy"
+```
+
+- [ ] **Step 2: Run tests to verify they fail**
+
+Run: `python -m pytest tests/test_select.py -v`
+Expected: FAIL — `ModuleNotFoundError`
+
+- [ ] **Step 3: Implement data logic**
+
+`src/select_characters.py` (initial — data functions only):
+```python
+import json
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).parent.parent
+BOOKS_JSON = REPO_ROOT / "reference" / "books.json"
+CHARACTERS_JSON = REPO_ROOT / "reference" / "characters.json"
+
+LEGIONS = ["Iron Warriors", "Imperial Fists", "Emperor's Children", "Salamanders"]
+
+ERA_SHORTCUTS = {
+    "gc": "great_crusade",
+    "is": "isstvan",
+    "mh": "mid_heresy",
+    "lh": "late_heresy",
+}
+
+ERA_VALUES = list(ERA_SHORTCUTS.values())
+
+
+def load_json(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def save_json(path: Path, data: dict) -> None:
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def detect_legion(faction_name: str) -> str | None:
+    normalized = faction_name.lower().strip()
+    for legion in LEGIONS:
+        if legion.lower() in normalized:
+            return legion
+    return None
+
+
+def find_character(characters: list[dict], name: str) -> dict | None:
+    name_lower = name.lower()
+    for char in characters:
+        if char["name"].lower() == name_lower:
+            return char
+    return None
+```
+
+- [ ] **Step 4: Run tests to verify they pass**
+
+Run: `python -m pytest tests/test_select.py -v`
+Expected: all tests PASS
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add src/select_characters.py tests/test_select.py
+git commit -m "add character selection data logic with tests"
+```
 
 ---
 
-## Sources
+### Task 7: select_characters.py Interactive CLI
 
-- [UMAP Clustering Documentation](https://umap-learn.readthedocs.io/en/latest/clustering.html)
-- [BERTopic Best Practices](https://maartengr.github.io/BERTopic/getting_started/best_practices/best_practices.html)
-- [Text Clustering with LLM Embeddings (arXiv 2024)](https://arxiv.org/html/2403.15112v1)
-- [Sentino Personality API](https://sentino.org/api/)
-- [Text-based Personality Prediction Research](https://journalofbigdata.springeropen.com/articles/10.1186/s40537-021-00459-1)
-- [Semantic Embeddings in Psychology](https://www.nature.com/articles/s41562-024-02089-y)
-- [Subjectivity Classification in NLP](https://www.cs.uic.edu/~liub/FBS/NLP-handbook-sentiment-analysis.pdf)
-- [LLM Prompt Classification Guide](https://www.promptingguide.ai/prompts/classification/sentiment)
+**Files:**
+- Modify: `src/select_characters.py`
+
+- [ ] **Step 1: Add interactive display and prompts**
+
+Append to `src/select_characters.py`:
+```python
+import argparse
+import logging
+
+logging.basicConfig(level=logging.INFO, format="%(message)s")
+log = logging.getLogger(__name__)
+
+
+def resolve_era(raw: str) -> str | None:
+    raw = raw.strip().lower()
+    if raw in ERA_SHORTCUTS:
+        return ERA_SHORTCUTS[raw]
+    if raw in ERA_VALUES:
+        return raw
+    return None
+
+
+def display_book(book: dict) -> dict[int, tuple[str, list[dict]]]:
+    print(f"\n{'=' * 60}")
+    print(f"  {book['title']}")
+    print(f"{'=' * 60}")
+
+    group_map = {}
+    idx = 1
+    for faction, characters in book["dramatis_personae"].items():
+        print(f"\n  [{idx}] {faction}")
+        for char in characters:
+            print(f"      - {char['name']} ({char['description']})")
+        group_map[idx] = (faction, characters)
+        idx += 1
+
+    print()
+    return group_map
+
+
+def prompt_character_details(
+    name: str, description: str, faction: str, book_title: str
+) -> dict:
+    detected_legion = detect_legion(faction)
+    default_legion = detected_legion or ""
+
+    print(f"\n  --- New character: {name} ---")
+
+    legion = input(f"    Legion [{default_legion}]: ").strip()
+    if not legion:
+        legion = default_legion
+    if legion not in LEGIONS:
+        print(f"    Warning: '{legion}' is not one of the 4 target legions.")
+
+    loyalty = ""
+    while loyalty not in ("loyalist", "traitor"):
+        raw = input("    Loyalty (l=loyalist / t=traitor): ").strip().lower()
+        if raw in ("l", "loyalist"):
+            loyalty = "loyalist"
+        elif raw in ("t", "traitor"):
+            loyalty = "traitor"
+
+    era = None
+    while era is None:
+        raw = input("    Era (gc/is/mh/lh): ").strip()
+        era = resolve_era(raw)
+        if era is None:
+            print("    Invalid. Use: gc (great_crusade), is (isstvan), mh (mid_heresy), lh (late_heresy)")
+
+    aliases_raw = input("    Aliases (comma-separated, or Enter to skip): ").strip()
+    aliases = [a.strip() for a in aliases_raw.split(",") if a.strip()] if aliases_raw else []
+
+    return {
+        "name": name,
+        "aliases": aliases,
+        "legion": legion,
+        "loyalty": loyalty,
+        "era_by_book": {book_title: era},
+    }
+
+
+def process_book(book: dict, characters_data: dict) -> None:
+    if not book.get("dramatis_personae"):
+        log.info(f"Skipping {book['title']} (no dramatis personae)")
+        return
+
+    group_map = display_book(book)
+
+    selection = input("  Select groups (numbers, 'all', or 'skip'): ").strip().lower()
+
+    if selection == "skip":
+        return
+
+    if selection == "all":
+        selected_groups = list(group_map.keys())
+    else:
+        try:
+            selected_groups = [int(x.strip()) for x in selection.split(",")]
+        except ValueError:
+            log.error("Invalid selection. Skipping book.")
+            return
+
+    characters = characters_data["characters"]
+
+    for group_idx in selected_groups:
+        if group_idx not in group_map:
+            log.warning(f"  Invalid group number: {group_idx}")
+            continue
+
+        faction, chars = group_map[group_idx]
+        for char in chars:
+            existing = find_character(characters, char["name"])
+            if existing:
+                if book["title"] not in existing.get("era_by_book", {}):
+                    era = None
+                    while era is None:
+                        raw = input(
+                            f"    {char['name']} already tracked. Era for {book['title']} (gc/is/mh/lh): "
+                        ).strip()
+                        era = resolve_era(raw)
+                    existing["era_by_book"][book["title"]] = era
+                    print(f"    Updated {char['name']} with era for {book['title']}")
+                else:
+                    print(f"    {char['name']} already tracked for this book")
+            else:
+                details = prompt_character_details(
+                    char["name"], char["description"], faction, book["title"]
+                )
+                characters.append(details)
+                print(f"    Added {char['name']}")
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Interactively select characters from extracted books."
+    )
+    parser.add_argument(
+        "--book", help="Process only this book title"
+    )
+    args = parser.parse_args()
+
+    books_data = load_json(BOOKS_JSON)
+    characters_data = load_json(CHARACTERS_JSON)
+
+    if not books_data["books"]:
+        print("No books in reference/books.json. Run extract.py first.")
+        return
+
+    for book in books_data["books"]:
+        if args.book and book["title"] != args.book:
+            continue
+        process_book(book, characters_data)
+
+    save_json(CHARACTERS_JSON, characters_data)
+    char_count = len(characters_data["characters"])
+    print(f"\nDone. {char_count} characters in reference/characters.json")
+
+
+if __name__ == "__main__":
+    main()
+```
+
+- [ ] **Step 2: Verify CLI runs**
+
+Run: `python src/select_characters.py --help`
+Expected: prints help text with `--book` argument, no errors.
+
+Run: `python src/select_characters.py`
+Expected: prints "No books in reference/books.json. Run extract.py first."
+
+- [ ] **Step 3: Run full test suite**
+
+Run: `python -m pytest tests/ -v`
+Expected: all tests PASS
+
+- [ ] **Step 4: Commit**
+
+```bash
+git add src/select_characters.py
+git commit -m "add interactive character selection CLI"
+```
+
+---
+
+### Task 8: README + Final Verification
+
+**Files:**
+- Modify: `README.md`
+
+- [ ] **Step 1: Rewrite README**
+
+`README.md`:
+```markdown
+# Legion Sort
+
+Personality sorting system that matches users to Warhammer 40K Space Marine legions using embedding similarity. Tests whether modern embedding models can discover personality structure from fictional character dialogue — clustering by psychology/values rather than by topic.
+
+See `.claude/masterplan.md` for full architecture and project plan.
+
+## Setup
+
+```bash
+pip install -r requirements.txt
+```
+
+## Phase 1: Extract + Select Characters
+
+### 1. Add novels
+
+Drop epub files into `data/raw/`.
+
+### 2. Extract text and dramatis personae
+
+```bash
+python src/extract.py
+```
+
+This extracts chapter text to `data/extracted/{book}/` and parses the dramatis personae into `reference/books.json`.
+
+Options:
+- `python src/extract.py --force` — re-extract books already processed
+- `python src/extract.py path/to/file.epub` — process a specific file
+
+### 3. Select characters to track
+
+```bash
+python src/select_characters.py
+```
+
+Walks through each book's dramatis personae. Select faction groups or individual characters to track. Selected characters are saved to `reference/characters.json` with legion, loyalty, and era metadata.
+
+Options:
+- `python src/select_characters.py --book "Angel Exterminatus"` — process a single book
+
+## Project Structure
+
+```
+data/raw/           — source epub/txt files
+data/extracted/     — extracted chapter text (per book)
+data/tagged/        — attributed quotes + metadata (Phase 2)
+data/embeddings/    — embedding vectors (Phase 3)
+reference/          — characters.json + books.json
+results/            — UMAP plots + clustering metrics
+src/                — pipeline scripts
+tests/              — pytest test suite
+```
+
+## Running Tests
+
+```bash
+python -m pytest tests/ -v
+```
+```
+
+- [ ] **Step 2: Run full test suite one final time**
+
+Run: `python -m pytest tests/ -v`
+Expected: all tests PASS
+
+- [ ] **Step 3: Verify extract.py --help and select_characters.py --help**
+
+Run: `python src/extract.py --help && python src/select_characters.py --help`
+Expected: both print help text without errors
+
+- [ ] **Step 4: Commit**
+
+```bash
+git add README.md
+git commit -m "add project README with setup and usage instructions"
+```
+
+---
+
+## Post-Implementation: Manual Verification with Real Epub
+
+After all tasks are complete, the user should:
+
+1. Drop a real HH epub in `data/raw/`
+2. Run `python src/extract.py`
+3. Check `reference/books.json` — verify dramatis personae parsed correctly with faction groupings
+4. Check `data/extracted/{book}/` — verify chapter files contain readable text
+5. Run `python src/select_characters.py` — verify interactive selection works
+6. Check `reference/characters.json` — verify selected characters have correct schema
+
+If the dramatis personae parsing misses characters or groups them wrong, manually edit `reference/books.json` — the format is simple enough to fix by hand.

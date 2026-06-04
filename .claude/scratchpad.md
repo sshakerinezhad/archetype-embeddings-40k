@@ -1,54 +1,51 @@
 # Scratchpad
 
-## Last Session: 2026-01-23
+## Last Session: 2026-06-03
 
 ### What Was Done
-- Deep research into Phase 1 (Data Collection) requirements
-- Researched minimum sample sizes for embedding clustering (UMAP/HDBSCAN)
-- Researched what KIND of text works for personality vs topic clustering
-- Discovered critical insight: text TYPE matters more than quantity
+- Brainstormed Phase 1 design in detail (character selection workflow, reference data schemas)
+- Key design decisions: two-layer system (books.json for LLM attribution context, characters.json for targets), faction-grouped dramatis personae auto-extraction from epubs, confidence-based attribution to avoid misattribution
+- Spec finalized and saved to `docs/superpowers/specs/2026-06-03-phase1-setup-reference-data.md`
+- Spec sent to Ultraplan for remote refinement — refined version saved to `.claude/workplan.md`
+- Implementation plan written via writing-plans skill — saved to plan file
+- Plan has 8 tasks with TDD, exact code, bite-sized steps
 
-### Key Research Findings
+### Key Design Decisions (this session)
 
-**Sample Size:**
-- Original 20-50/legion is too low → need **100+ per legion** (400+ total minimum)
-- Literature recommends 300+ samples for UMAP visualization, 500+ for reliable clustering
+**Two-layer reference system:**
+- `reference/books.json` — auto-populated by extract.py with dramatis personae (faction-grouped)
+- `reference/characters.json` — user-populated via select_characters.py (targets only)
+- Full dramatis personae feeds LLM for attribution accuracy; only selected characters' quotes kept
 
-**Text Type (Critical):**
-- Values-rich content (first-person statements, dialogue, philosophical) → clusters by personality
-- Factual descriptions (wiki lore, battle reports) → clusters by topic
-- This affects whether the "pure embedding" approach can work at all
+**Character selection workflow:**
+- User drops epub → extract.py auto-parses dramatis personae with faction groups
+- select_characters.py shows faction-grouped list, user selects groups/individuals
+- Smart defaults: auto-detect legion from faction name, shorthand for loyalty/era
+- Characters already tracked just get era_by_book updated
 
-### Key Decisions Made
-1. **Increase sample size:** 100+ chunks per legion minimum, 200+ ideal
-2. **Prioritize novels:** Character dialogue is highest-value source (user has all HH novels)
-3. **Era scope:** Focus on Great Crusade (pre-corruption) for cleaner signal
-4. **Automation strategy:**
-   - POV chapters → attribute to character
-   - Dialogue → LLM-assisted speaker identification
-   - Wiki/Reddit → linguistic marker scoring
-5. **Track metadata:** legion, character, era, chunk_type, source_book
+**Attribution safety:**
+- LLM outputs confidence level; low confidence → flagged as "unconfirmed"
+- Wrong label worse than no label — never silent misattribution
+- Aliases field on characters for name variation matching
 
-### Complexity Discovered
-- HH novels have multiple factions per book (can't treat whole book as one legion)
-- Same legion has loyalist/traitor splits (e.g., Saul Tarvitz vs Fulgrim)
-- Need character → legion → alignment mapping for proper attribution
+### Artifacts
+
+| File | Status | Purpose |
+|------|--------|---------|
+| `.claude/masterplan.md` | Current | High-level PoC architecture (from 2026-05-25 session) |
+| `.claude/workplan.md` | Current | Phase 1 spec (Ultraplan-refined) |
+| `docs/superpowers/specs/2026-06-03-phase1-setup-reference-data.md` | Current | Formal spec |
+| Plan file (`.claude/plans/hey-my-friend-long-cozy-pebble.md`) | Current | 8-task implementation plan with TDD |
+| `.claude/changelog/2026-01-23-original-poc-plan.md` | Archive | Old masterplan |
 
 ### Current State
-- Research complete for data collection approach
-- Plan documented in `.claude/workplan.md`
-- No code written yet
+- Zero code written
+- Full implementation plan ready with exact code for all 8 tasks
+- Plan NOT yet approved — user opened it in editor to review
+- Two execution options available: subagent-driven (recommended) or inline
 
-### Next Steps (in order)
-1. **Research best novels per legion** - Which HH books have most dialogue for Iron Warriors, Imperial Fists, Emperor's Children, Salamanders?
-2. **Build character reference mapping** - Character → Legion → Alignment → Era
-3. **Set up novel extraction pipeline** - POV chapters + LLM speaker ID for dialogue
-4. **Set up wiki/Reddit pipeline** - Linguistic marker scoring
-5. **Build chunk storage** - JSON/SQLite with metadata
-
-### Important Context
-- The "pure embedding" approach (no hand-coded traits) is the novel contribution
-- Text quality directly determines whether this can work
-- Topic control test (IW vs IF siege text) remains the critical validation
-- See `.claude/workplan.md` for full data collection plan
-- See `.claude/masterplan.md` for original PoC design
+### Next Steps
+1. **User approves implementation plan** (reviewing in editor now)
+2. **Execute plan** — 8 tasks: scaffolding → utilities TDD → DP parser TDD → chapter extraction TDD → extract.py CLI → selection logic TDD → select_characters.py CLI → README
+3. **User provides test epub** for end-to-end verification
+4. **Commit and move to Phase 2** (dialogue extraction + LLM attribution)

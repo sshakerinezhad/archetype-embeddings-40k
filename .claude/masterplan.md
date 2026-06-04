@@ -1,143 +1,308 @@
-# Legion Sort - Proof of Concept Plan
+# Legion Sort — PoC Plan of Attack
 
-## Goal
-Validate whether legion-associated text naturally clusters by personality/values in embedding space, not just by topic.
+## Context
 
-## The Hypothesis
-Text about different legions will cluster in ways that reflect psychological/philosophical differences, making user-to-legion matching viable via embedding similarity.
+**Problem:** Can modern embedding models discover personality structure from fictional character text — clustering by psychology/values rather than by topic? This is validated against Warhammer 40K Space Marine legions whose lore provides rich personality-differentiated dialogue.
 
-## The Risk
-Embeddings might cluster by **topic** (siege warfare, Chaos corruption, loyalty themes) rather than **personality**. If Iron Warriors and Imperial Fists cluster together because "siege," the approach fails.
+**Why now:** Project started Dec 2025, research phase completed Jan 2026. Zero code exists. COLING 2025 research confirms the core risk (embeddings encode topic > personality by default) BUT instruction-aware models (Qwen3-Embedding-8B) can be directed to focus on personality signal. The timing is right — model capabilities now match the technical requirement.
+
+**Critical test:** Iron Warriors vs Imperial Fists. Same topic (siege warfare), opposite personality (bitter pragmatism vs stoic duty). If they separate in embedding space → approach works.
 
 ---
 
-## PoC Design
+## Architecture Overview
 
-### Phase 1: Data Collection
+```
+epub/txt files
+    ↓
+[Stage 1: Text Extraction]
+    ↓
+chapter text + book metadata
+    ↓
+[Stage 2: Dialogue Extraction + Speaker Attribution]
+    ↓
+(quote, character_name, book)
+    ↓
+[Stage 3: Metadata Enrichment via Reference Map]
+    ��
+(quote, character, legion, loyalty, era, book)
+    ↓
+[Stage 4: Embedding — Qwen3-Embedding-8B]
+    ↓
+vectors + metadata
+    ��
+[Stage 5: Analysis + Visualization]
+    ↓
+clustering results, UMAP plots, silhouette scores
+```
 
-**Legions to test:** 4 legions chosen for psychological diversity AND topical overlap (to stress-test topic vs personality)
+---
 
-| Legion | Psychological Profile | Topical Overlap |
-|--------|----------------------|-----------------|
-| Iron Warriors | Bitter pragmatism, resentment, results over glory | **Siege warfare** (overlaps with Imperial Fists) |
-| Imperial Fists | Stoic duty, honor through suffering, fortress builders | **Siege warfare** (overlaps with Iron Warriors) |
-| Emperor's Children | Perfectionism, aestheticism, sensation-seeking | Chaos corruption |
-| Salamanders | Compassion, self-sacrifice, protectiveness | Fire/forge themes |
+## Data Model
 
-**Critical test pair:** Iron Warriors vs Imperial Fists
-- Both focused on siege warfare (same topic)
-- Psychologically opposite (bitter resentment vs noble duty)
-- If they cluster by topic → approach fails
-- If they cluster by legion → approach works
+Each data point:
 
-**Sources per legion:**
-- Lexicanum wiki articles
-- 40K Fandom wiki articles
-- r/40klore posts (search "[Legion Name]" + filter high-quality)
-- Optional: Excerpts from novels
+| Field | Example | Source |
+|-------|---------|--------|
+| quote | "I will endure. That is enough." | Extraction pipeline |
+| character | Rogal Dorn | LLM attribution |
+| legion | Imperial Fists | Reference map lookup |
+| loyalty | loyalist | Reference map lookup |
+| era | great_crusade | Reference map (character + book) |
+| book | Praetorian of Dorn | File metadata |
+| chunk_type | dialogue | Pipeline classification |
 
-**Target:** ~20-50 text chunks per legion for initial test
+**Target volume:** 20-50 quotes per character, 4-5 characters per legion, 4 legions = **400-1000 total quotes**
 
-### Phase 2: Processing & Embedding
+**4 Legions:**
+1. Iron Warriors — bitter pragmatism, resentment, results over glory
+2. Imperial Fists — stoic duty, honor through suffering, fortification
+3. Emperor's Children — perfectionism, aestheticism, sensation-seeking
+4. Salamanders — compassion, self-sacrifice, protectiveness
 
-**Chunking strategy:**
-- Split by paragraph or ~500 tokens
-- Keep source metadata (legion, source type)
+---
 
-**Embedding model options:**
-- `text-embedding-3-small` (OpenAI) - good baseline, cheap
-- `text-embedding-3-large` (OpenAI) - better quality
-- `nomic-embed-text` (open source alternative)
-- `voyage-large-2` (if budget allows, strong performer)
+## Stage 1: Text Extraction
 
-Start with `text-embedding-3-small` for speed/cost, upgrade if results are promising but noisy.
+**Input:** epub/txt files in `data/raw/`
+**Output:** Clean chapter text in `data/extracted/{book_name}/chapter_{n}.txt`
+**Tech:** `ebooklib` for epub → HTML → text. Simple chapter boundary detection.
 
-### Phase 3: Analysis & Validation
+Plain txt files pass through with minimal processing (chapter splits if detectable).
 
-**Visualization:**
-- UMAP or t-SNE projection to 2D
-- Color by legion
-- Look for: distinct clusters, not just topic-based blobs
+---
+
+## Stage 2: Dialogue Extraction + Speaker Attribution
+
+**Input:** Chapter text + character list for that book
+**Output:** `(quote, attributed_character, book, chapter)` tuples
+
+**Two-step process:**
+
+1. **Dialogue detection (regex):** Extract all text within quotation marks plus 2-3 surrounding sentences as context. Pattern: `"[^"]{20,500}"` with surrounding paragraph.
+
+2. **Speaker attribution (LLM):** Feed each detected quote + surrounding context + the book's character list to Claude Haiku. Prompt: "Given this passage and these characters present in this book, who is speaking this dialogue? Return only the character name."
+
+**Cost estimate:** ~1000-2000 LLM calls × Haiku pricing = negligible ($0.50-2.00 total)
+
+**Quality control:** User spot-checks 20-30 attributions per legion. If accuracy < 90%, iterate on attribution prompt or context window size.
+
+---
+
+## Stage 3: Metadata Enrichment
+
+**Input:** (quote, character, book)
+**Process:** Lookup in character reference map
+**Output:** Fully tagged data point with legion, loyalty, era
+
+**Character Reference Map** (user-created, ~50-100 entries):
+```json
+{
+  "Rogal Dorn": {
+    "legion": "Imperial Fists",
+    "loyalty": "loyalist",
+    "era_by_book": {
+      "Horus Rising": "great_crusade",
+      "Praetorian of Dorn": "mid_heresy",
+      "The Solar War": "late_heresy"
+    }
+  },
+  "Perturabo": {
+    "legion": "Iron Warriors",
+    "loyalty": "traitor",
+    "era_by_book": {
+      "Magnus the Red": "great_crusade",
+      "Angel Exterminatus": "mid_heresy",
+      "Hammer of Olympia": "great_crusade"
+    }
+  }
+}
+```
+
+**Era definitions:**
+- `great_crusade` — Pre-Heresy. All legions still nominally loyal. Cleanest personality signal.
+- `isstvan` — The betrayal moment. Loyalties revealed.
+- `mid_heresy` — Active civil war. Corruption accelerating for traitors.
+- `late_heresy` — Siege of Terra era. Maximum divergence.
+
+---
+
+## Stage 4: Embedding
+
+**Primary model:** Qwen3-Embedding-8B (MTEB 70.6, highest quality available)
+- Instruction-aware — key differentiator for personality > topic
+- Instruction: *"Represent this character's speech focusing on their personality traits, values, worldview, and emotional disposition. Ignore the specific topic, setting, or military context being discussed."*
+- Run via Ollama on rented GPU instance (~16GB VRAM)
+- Dimensions: 512 (sweet spot for 400-1000 data points; avoids curse of dimensionality)
+- Runtime: ~30 minutes for full corpus
+
+**Baseline comparison:** OpenAI text-embedding-3-small
+- No instruction awareness
+- Expected to cluster by topic (siege warfare together)
+- If Qwen3 separates IW/IF but OpenAI doesn't → proves instruction-aware approach works
+
+**Storage:** JSON files in `data/embeddings/`
+```json
+{
+  "quote": "...",
+  "character": "Rogal Dorn",
+  "legion": "Imperial Fists",
+  "loyalty": "loyalist",
+  "era": "great_crusade",
+  "book": "Praetorian of Dorn",
+  "embedding": [0.23, -0.15, ...],
+  "model": "qwen3-embedding-8b"
+}
+```
+
+---
+
+## Stage 5: Analysis
+
+**Visualizations:**
+1. UMAP 2D projection, color by legion
+2. UMAP 2D projection, color by loyalty
+3. UMAP 2D projection, color by character
+4. UMAP 2D projection, color by era
 
 **Quantitative metrics:**
+1. Silhouette score by legion (target: > 0.3)
+2. Silhouette score by loyalty
+3. **Topic control test:** IW quotes about siege vs IF quotes about siege — do they cluster by legion or by topic?
+4. Cross-source consistency (if using wiki/Reddit supplements)
 
-1. **Silhouette score** - How well-separated are legion clusters?
-2. **Topic control test:**
-   - Take siege-related text from Iron Warriors AND Imperial Fists
-   - Do they cluster by topic (together) or legion (apart)?
-   - This is the critical test
+**The critical questions the analysis answers:**
+- Do Iron Warriors separate from Imperial Fists? (core hypothesis)
+- Do loyalists and traitors within Emperor's Children separate?
+- Is loyalist EC closer to IF than traitor EC? (personality > legion culture?)
+- Do characters within a legion form distinguishable sub-clusters?
 
-3. **Cross-source consistency:**
-   - Does wiki text and Reddit text about the same legion cluster together?
-   - If yes, embedding captures legion identity, not source style
+---
 
-4. **Synthetic user test:**
-   - Write 3-5 "user responses" per legion archetype
-   - Example for Salamanders: "I believe protecting innocent people is worth any sacrifice"
-   - Check if they match expected legion
+## Future: User Matching (Post-PoC)
+
+Once clustering is validated:
+1. Design personality questions that elicit values/worldview responses
+2. Embed user responses with same model + same instruction
+3. Measure distance to character centroids, legion zones, loyalty zones
+4. Report: "You are most like [character] of the [legion], [loyalty] aligned"
+
+Multiple granularities possible:
+- **Legion level:** Nearest legion centroid
+- **Loyalty level:** Nearest loyalty sub-cluster within matched legion
+- **Character level:** Nearest individual character centroid
+- **Era level:** Which version of a character you match (pre-fall vs post-fall)
+
+---
+
+## Directory Structure
+
+```
+archetype-embeddings-40k/
+├── data/
+│   ├── raw/                    # epub/txt source novels
+│   ├── extracted/              # per-book chapter text
+│   ├── tagged/                 # fully attributed quotes with metadata
+│   └── embeddings/             # vectors + metadata (JSON)
+├── src/
+│   ├── extract.py              # Stage 1: epub/txt → chapter text
+│   ├── attribute.py            # Stage 2: dialogue detection + LLM speaker ID
+│   ├── enrich.py               # Stage 3: character reference lookup
+│   ├── embed.py                # Stage 4: embedding generation
+│   └── analyze.py              # Stage 5: UMAP, silhouette, visualization
+├── reference/
+│   ├── characters.json         # Character → legion/loyalty/era map
+│   └── books.json              # Book metadata (which characters appear)
+├── results/
+│   ├── plots/                  # UMAP visualizations
+│   └── metrics/                # Silhouette scores, distances
+├── requirements.txt
+└─�� README.md
+```
+
+---
+
+## User Responsibilities
+
+| Task | Effort | When |
+|------|--------|------|
+| Select 3-5 novels per legion | ~30 min | Before pipeline runs |
+| Provide epub/txt files | ~15 min | Before pipeline runs |
+| Build character reference map | ~1-2 hours | Before pipeline runs |
+| Spot-check attributions (20-30/legion) | ~30 min | After Stage 2 |
+| Interpret results | — | After Stage 5 |
+
+---
+
+## Implementation Sequence
+
+### Phase 1: Setup + Reference Data
+- Project scaffolding (dirs, requirements.txt, README)
+- Character reference map schema + starter data
+- Book selection guidance per legion
+
+### Phase 2: Extraction Pipeline (Stages 1-3)
+- epub parser → chapter text
+- Dialogue detection (regex)
+- LLM speaker attribution
+- Metadata enrichment from reference map
+- Quality validation tooling
+
+### Phase 3: Embedding + Analysis (Stages 4-5)
+- Qwen3 embedding script (instruction-aware)
+- Baseline embedding script (text-embedding-3-small)
+- UMAP visualization
+- Silhouette scoring
+- Comparative analysis (Qwen3 vs baseline)
+
+### Phase 4: Validation
+- Run full pipeline on user-provided novels
+- Spot-check attribution quality
+- Generate analysis
+- Evaluate success criteria (IW vs IF separation, silhouette > 0.3)
+- Decision: proceed to matching system or iterate
 
 ---
 
 ## Success Criteria
 
-### GREEN LIGHT (proceed to full implementation)
-- [ ] Legion clusters are visually distinct
-- [ ] Silhouette score > 0.3 (reasonable separation)
-- [ ] Topic control test passes: siege text clusters by legion, not together
-- [ ] Synthetic user responses match expected legions >70% of the time
-
-### YELLOW LIGHT (promising but needs refinement)
-- Clusters exist but overlap significantly
-- Topic control test is mixed
-- **Action:** Try curating personality-focused text, or different embedding model
-
-### RED LIGHT (pivot required)
-- No meaningful clustering by legion
-- Topic dominates completely
-- **Action:** Abandon pure embedding approach, move to structured personality model or trait extraction
+| Level | What it means |
+|-------|---------------|
+| GREEN | Legions cluster distinctly. Silhouette > 0.3. IW/IF separate (topic ≠ personality). Loyalty sub-clusters visible. |
+| YELLOW | Clusters exist but overlap. IW/IF partially separate. → Iterate on instructions, data quality, or model choice. |
+| RED | No meaningful clustering even with instruction-aware model. → Pivot to structured personality framework. |
 
 ---
 
-## Implementation Steps
+## Key Technical Decisions
 
-1. **Set up project structure**
-   - Python environment with dependencies
-   - Data storage (JSON/SQLite for simplicity)
-   - Secrets management for API keys
-
-2. **Build data collectors**
-   - Wiki scraper (Lexicanum + Fandom)
-   - Reddit collector (using PRAW or pushshift)
-   - Manual curation interface for quality control
-
-3. **Build embedding pipeline**
-   - Chunking logic
-   - Embedding API wrapper
-   - Store embeddings with metadata
-
-4. **Build analysis tools**
-   - UMAP visualization
-   - Clustering metrics
-   - Topic control test harness
-   - Synthetic user test harness
-
-5. **Run PoC and evaluate**
+| Decision | Choice | Why |
+|----------|--------|-----|
+| Primary embedding model | Qwen3-Embedding-8B | Highest quality (MTEB 70.6) + instruction-aware (critical for personality > topic) |
+| Dimensions | 512 | Optimal for 400-1000 data points. Avoids curse of dimensionality. |
+| Speaker attribution | Claude Haiku | Cheap, fast, good at contextual reasoning. Batched calls. |
+| Storage | JSON | Simple, readable, sufficient for PoC scale. No premature DB. |
+| Era handling | Tag all, analyze primarily on great_crusade | Clean signal for PoC, rich data preserved for future |
+| GPU | Rented instance | ~30 min runtime, cost negligible |
 
 ---
 
-## Decisions Made
+## Risks and Mitigations
 
-1. **Legions:** Iron Warriors, Imperial Fists, Emperor's Children, Salamanders
-2. **Embedding model:** text-embedding-3-small (upgrade to large if promising but noisy)
-3. **Data target:** 20-50 chunks per legion initially
+| Risk | Likelihood | Mitigation |
+|------|-----------|------------|
+| Embeddings cluster by topic despite instructions | Medium | Instruction tuning + Style-Embedding hybrid as fallback |
+| Speaker attribution accuracy too low | Low-Medium | Adjust context window, iterate prompt, spot-check validation |
+| Not enough dialogue per character in novels | Low | Supplement with internal monologue / narration from POV chapters |
+| Qwen3 unavailable or hard to run | Low | Fallback: gemini-embedding-001 (15 cents total, no instruction but highest-dim API model) |
 
 ---
 
-## Tech Stack (Proposed)
+## What's NOT in Scope (PoC)
 
-- **Language:** Python 3.11+
-- **Embeddings:** OpenAI API (text-embedding-3-small initially)
-- **Visualization:** matplotlib + UMAP
-- **Data storage:** JSON files initially, SQLite if needed
-- **Reddit:** PRAW library
-- **Web scraping:** requests + BeautifulSoup
+- Web interface / interactive experience
+- More than 4 legions
+- Real user testing
+- Fine-tuning embedding models
+- Production deployment
+- Automated novel acquisition
