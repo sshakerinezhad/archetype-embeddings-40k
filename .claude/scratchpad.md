@@ -1,5 +1,15 @@
 # Scratchpad
 
+## 2026-06-12 (remote session) — extraction run BLOCKED: no inputs in remote clone
+
+The autonomous extraction run was attempted from a remote (cloud) Claude Code session.
+`data/raw/` is empty there: epubs are gitignored by design, so a fresh clone has no
+input files. Nothing was run, no code changed. Preflight baseline verified: deps
+install clean, 37/37 tests pass.
+
+**The workplan is still valid and untouched — re-run it from the local machine
+where the 11 epubs exist in `data/raw/`.**
+
 ## Last Session: 2026-06-12 (planning session — handoff to autonomous executor)
 
 ### What Was Done
