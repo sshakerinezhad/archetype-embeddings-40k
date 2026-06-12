@@ -236,17 +236,19 @@ archetype-embeddings-40k/
 
 ## Implementation Sequence
 
-### Phase 1: Setup + Reference Data
+### Phase 1: Setup + Reference Data ✅ COMPLETE (2026-06-03)
 - Project scaffolding (dirs, requirements.txt, README)
-- Character reference map schema + starter data
-- Book selection guidance per legion
+- `src/extract.py` — epub → chapter text + dramatis personae auto-extraction
+- `src/select_characters.py` — interactive character selection with legion/era/loyalty tagging
+- 37 tests, TDD throughout
+- **Pending:** end-to-end verification with real epub (user must provide files)
 
-### Phase 2: Extraction Pipeline (Stages 1-3)
-- epub parser → chapter text
-- Dialogue detection (regex)
-- LLM speaker attribution
+### Phase 2: Extraction Pipeline (Stages 2-3) ← NEXT
+- Dialogue detection (regex) from extracted chapter text
+- LLM speaker attribution (Claude Haiku)
 - Metadata enrichment from reference map
 - Quality validation tooling
+- **Prereq:** Phase 1 end-to-end verified with real data
 
 ### Phase 3: Embedding + Analysis (Stages 4-5)
 - Qwen3 embedding script (instruction-aware)

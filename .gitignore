@@ -1,0 +1,13 @@
+# Python
+__pycache__/
+*.pyc
+
+# Local settings
+.claude/settings.local.json
+
+# Source novels (copyrighted) and derived text — never commit
+data/raw/*
+!data/raw/.gitkeep
+data/extracted/
+data/tagged/
+data/embeddings/
